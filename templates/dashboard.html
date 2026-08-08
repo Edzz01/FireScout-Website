@@ -1,0 +1,272 @@
+{% extends "layout.html" %}
+
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+{% endblock %}
+
+{% block content %}
+
+<div class="app-shell">
+
+    <header class="topbar">
+        <div class="brand"><i class="fa-solid fa-fire"></i> FireScout</div>
+        <div class="status-pill">
+            <span class="status-dot" data-field="conn-dot"></span>
+            <span data-field="conn-text">Online</span>
+        </div>
+    </header>
+
+    <aside class="sidebar">
+
+        <div class="brand"><i class="fa-solid fa-fire"></i> FireScout</div>
+
+        <div class="status-pill sidebar-status">
+            <span class="status-dot" data-field="conn-dot"></span>
+            <span data-field="conn-text">Online</span>
+        </div>
+
+        <nav class="main-nav">
+            <button class="nav-item active" data-tab="overview">
+                <i class="fa-solid fa-house"></i><span>Dashboard</span>
+            </button>
+            <button class="nav-item" data-tab="robot">
+                <i class="fa-solid fa-gamepad"></i><span>Robot</span>
+            </button>
+            <button class="nav-item" data-tab="cameras">
+                <i class="fa-solid fa-video"></i><span>Cameras</span>
+            </button>
+            <button class="nav-item" data-tab="detection">
+                <i class="fa-solid fa-brain"></i><span>AI Detection</span>
+            </button>
+            <button class="nav-item" data-tab="history">
+                <i class="fa-solid fa-clock-rotate-left"></i><span>History</span>
+            </button>
+            <button class="nav-item" data-tab="settings">
+                <i class="fa-solid fa-gear"></i><span>Settings</span>
+            </button>
+        </nav>
+
+        <a href="/logout" class="logout-link">
+            <i class="fa-solid fa-right-from-bracket"></i><span>Logout</span>
+        </a>
+
+    </aside>
+
+    <main class="content">
+
+        <!-- ===================== DASHBOARD OVERVIEW ===================== -->
+        <div class="tab-panel active" data-panel="overview">
+
+            <div class="page-header">
+                <div>
+                    <h1>Robot Control Center</h1>
+                    <p>Live status and quick overview of your FireScout unit.</p>
+                </div>
+            </div>
+
+            <div class="alert-banner {{ 'danger' if robot.fire else '' }}" id="fireAlertBanner">
+                <i class="fa-solid {{ 'fa-fire' if robot.fire else 'fa-shield-halved' }}" id="fireAlertIcon"></i>
+                <span id="fireAlertText">{{ 'Fire detected — check the AI Detection tab' if robot.fire else 'All clear — no fire detected' }}</span>
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card hud-frame">
+                    <div class="stat-icon"><i class="fa-solid fa-battery-three-quarters"></i></div>
+                    <h4>Battery</h4>
+                    <p class="stat-value"><span data-field="battery">{{ robot.battery }}</span>%</p>
+                </div>
+                <div class="stat-card hud-frame">
+                    <div class="stat-icon"><i class="fa-solid fa-temperature-half"></i></div>
+                    <h4>Temperature</h4>
+                    <p class="stat-value"><span data-field="temperature">{{ robot.temperature }}</span>°C</p>
+                </div>
+                <div class="stat-card hud-frame">
+                    <div class="stat-icon"><i class="fa-solid fa-ruler"></i></div>
+                    <h4>Distance</h4>
+                    <p class="stat-value"><span data-field="distance">{{ robot.distance }}</span> cm</p>
+                </div>
+                <div class="stat-card hud-frame">
+                    <div class="stat-icon"><i class="fa-solid fa-microchip"></i></div>
+                    <h4>Mode</h4>
+                    <p class="stat-value" data-field="mode">{{ robot.mode }}</p>
+                </div>
+            </div>
+
+            <div class="dash-grid">
+                <div class="panel">
+                    <h3><i class="fa-solid fa-video"></i> Camera Preview</h3>
+                    <div class="camera-grid">
+                        <div class="camera-feed"><i class="fa-solid fa-video"></i><span>RGB Feed</span></div>
+                        <div class="camera-feed"><i class="fa-solid fa-temperature-three-quarters"></i><span>Thermal Feed</span></div>
+                    </div>
+                </div>
+                <div class="panel">
+                    <h3><i class="fa-solid fa-clock-rotate-left"></i> Recent Activity</h3>
+                    <ul class="log-list" id="logListMini">
+                        <li><i class="fa-solid fa-power-off"></i> System started <span class="log-time">--:--</span></li>
+                        <li><i class="fa-solid fa-satellite-dish"></i> Waiting for robot <span class="log-time">--:--</span></li>
+                    </ul>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- ===================== ROBOT CONTROL ===================== -->
+        <div class="tab-panel" data-panel="robot">
+
+            <div class="page-header">
+                <div>
+                    <h1>Robot Control</h1>
+                    <p>Drive the robot manually and trigger emergency actions.</p>
+                </div>
+                <div class="mode-toggle" id="modeToggle">
+                    <button class="{{ 'active' if robot.mode == 'AUTO' else '' }}" data-mode="AUTO">Auto</button>
+                    <button class="{{ 'active' if robot.mode == 'MANUAL' else '' }}" data-mode="MANUAL">Manual</button>
+                </div>
+            </div>
+
+            <div class="control-layout">
+
+                <div class="panel hud-frame">
+                    <h3><i class="fa-solid fa-gamepad"></i> Manual Drive</h3>
+
+                    <p class="dpad-hint {{ 'hidden' if robot.mode == 'MANUAL' else '' }}" id="dpadHint">
+                        Switch to Manual to enable driving controls.
+                    </p>
+
+                    <div class="dpad {{ '' if robot.mode == 'MANUAL' else 'disabled' }}" id="dpad">
+                        <button data-dir="up" aria-label="Forward"><i class="fa-solid fa-chevron-up"></i></button>
+                        <button data-dir="left" aria-label="Left"><i class="fa-solid fa-chevron-left"></i></button>
+                        <button data-dir="right" aria-label="Right"><i class="fa-solid fa-chevron-right"></i></button>
+                        <button data-dir="down" aria-label="Backward"><i class="fa-solid fa-chevron-down"></i></button>
+                    </div>
+
+                    <button class="stop-btn" id="stopBtn">
+                        <i class="fa-solid fa-stop"></i> Emergency Stop
+                    </button>
+
+                    <button class="extinguish-btn" id="extinguishBtn">
+                        <i class="fa-solid fa-fire-extinguisher"></i>
+                        <span>Launch Fire Extinguisher</span>
+                    </button>
+                </div>
+
+                <div class="side-readout">
+                    <div class="stat-card hud-frame">
+                        <div class="stat-icon"><i class="fa-solid fa-battery-three-quarters"></i></div>
+                        <h4>Battery</h4>
+                        <p class="stat-value"><span data-field="battery">{{ robot.battery }}</span>%</p>
+                    </div>
+                    <div class="stat-card hud-frame">
+                        <div class="stat-icon"><i class="fa-solid fa-ruler"></i></div>
+                        <h4>Obstacle Distance</h4>
+                        <p class="stat-value"><span data-field="distance">{{ robot.distance }}</span> cm</p>
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+
+        <!-- ===================== CAMERAS ===================== -->
+        <div class="tab-panel" data-panel="cameras">
+            <div class="page-header">
+                <div>
+                    <h1>Cameras</h1>
+                    <p>Live RGB and thermal camera feeds from the robot.</p>
+                </div>
+            </div>
+            <div class="camera-grid">
+                <div class="camera-box">
+                    <h3><i class="fa-solid fa-video"></i> RGB Camera</h3>
+                    <div class="camera-feed"><i class="fa-solid fa-video"></i><span>Live Camera</span></div>
+                </div>
+                <div class="camera-box">
+                    <h3><i class="fa-solid fa-temperature-three-quarters"></i> Thermal Camera</h3>
+                    <div class="camera-feed"><i class="fa-solid fa-temperature-three-quarters"></i><span>Thermal Camera</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===================== AI DETECTION ===================== -->
+        <div class="tab-panel" data-panel="detection">
+            <div class="page-header">
+                <div>
+                    <h1>AI Fire Detection</h1>
+                    <p>Real-time detection status from the onboard model.</p>
+                </div>
+            </div>
+
+            <div class="detection-hero hud-frame {{ 'fire-active' if robot.fire else '' }}" id="detectionHero">
+                <div class="detection-icon" id="detectionIcon">
+                    <i class="fa-solid {{ 'fa-fire' if robot.fire else 'fa-shield-halved' }}"></i>
+                </div>
+                <div class="detection-status-text">
+                    <h2 id="detectionStatusText">{{ 'FIRE DETECTED' if robot.fire else 'SAFE' }}</h2>
+                    <p>Updates live from the robot's camera feed</p>
+                </div>
+            </div>
+
+            <div class="gauge-row">
+                <div class="gauge-card">
+                    <h4>Confidence</h4>
+                    <p class="gauge-value"><span id="confidenceValue">{{ robot.confidence }}</span>%</p>
+                    <div class="gauge-bar-track"><div class="gauge-bar-fill" id="confidenceBar" style="width:{{ robot.confidence }}%;"></div></div>
+                </div>
+                <div class="gauge-card">
+                    <h4>Intensity</h4>
+                    <p class="gauge-value" id="intensityValue">None</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===================== HISTORY ===================== -->
+        <div class="tab-panel" data-panel="history">
+            <div class="page-header">
+                <div>
+                    <h1>History</h1>
+                    <p>Full system activity log.</p>
+                </div>
+            </div>
+            <div class="panel">
+                <ul class="log-list" id="logListFull">
+                    <li><i class="fa-solid fa-power-off"></i> System started <span class="log-time">--:--</span></li>
+                    <li><i class="fa-solid fa-satellite-dish"></i> Waiting for robot <span class="log-time">--:--</span></li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- ===================== SETTINGS ===================== -->
+        <div class="tab-panel" data-panel="settings">
+            <div class="page-header">
+                <div>
+                    <h1>Settings</h1>
+                    <p>Robot connection and account info.</p>
+                </div>
+            </div>
+            <div class="settings-list">
+                <div class="settings-row">
+                    <div>Robot ID<span>FIRESCOUT-01</span></div>
+                    <i class="fa-solid fa-microchip" style="color:var(--text-low);"></i>
+                </div>
+                <div class="settings-row">
+                    <div>Connection<span>WebSocket (Socket.IO)</span></div>
+                    <span class="status-dot" data-field="conn-dot" style="position:static;"></span>
+                </div>
+                <div class="settings-row">
+                    <div>Account<span>Signed in</span></div>
+                    <a href="/logout" class="logout-inline">Log out</a>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

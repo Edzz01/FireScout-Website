@@ -1,3 +1,1 @@
 # FireScouts
-
-Paulo Pogi
