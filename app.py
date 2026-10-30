@@ -1,3 +1,4 @@
+
 from flask import Flask, render_template
 from flask_login import LoginManager
 from flask_socketio import SocketIO
@@ -9,41 +10,73 @@ from models import User
 import random
 
 
-app = Flask(__name__)
+# ============================================================
+# FLASK APPLICATION
+# ============================================================
 
+app = Flask(__name__)
 app.config.from_object(Config)
 
+# Database
 db.init_app(app)
 
-socketio = SocketIO(app)
+# Flask-SocketIO
+# Use threading because Render's Gunicorn worker is gthread.
+socketio = SocketIO(
+    app,
+    async_mode="threading",
+    cors_allowed_origins="*"
+)
 
+# Login manager
 login_manager = LoginManager()
-
 login_manager.login_view = "auth.login"
-
 login_manager.init_app(app)
 
 
+# ============================================================
+# USER AUTHENTICATION
+# ============================================================
+
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    try:
+        return db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
 
+
+# ============================================================
+# ERROR HANDLERS
+# ============================================================
 
 @app.errorhandler(404)
 def not_found(error):
     return render_template("404.html"), 404
 
 
+# ============================================================
+# BLUEPRINTS
+# ============================================================
+
 from routes.auth import auth_bp
 from routes.dashboard import dashboard_bp
 
 app.register_blueprint(auth_bp)
-
 app.register_blueprint(dashboard_bp)
+
+
+# ============================================================
+# DATABASE INITIALIZATION
+# ============================================================
 
 with app.app_context():
     db.create_all()
 
+
+# ============================================================
+# ROBOT TELEMETRY DATA
+# ============================================================
 
 robot_data = {
     "battery": 95,
@@ -55,12 +88,19 @@ robot_data = {
 }
 
 
+# ============================================================
+# SIMULATED ROBOT TELEMETRY
+# ============================================================
+
 def update_robot():
     """
-    Background loop that simulates live telemetry for the dashboard.
-    Swap this out for real sensor/camera readings once the robot's
-    serial telemetry and YOLO fire-detection are wired in.
+    Temporary simulated telemetry for the dashboard.
+
+    Replace this simulation with actual robot data from the
+    Raspberry Pi ROS 2 web bridge when the secure connection
+    between Render and the Raspberry Pi is configured.
     """
+
     while True:
 
         robot_data["battery"] = max(
@@ -78,44 +118,56 @@ def update_robot():
             250
         )
 
-        # Placeholder fire-detection simulation — replace with real
-        # YOLO/camera inference results.
+        # Simulated fire detection.
         if random.random() < 0.05:
-            robot_data["fire"] = not robot_data["fire"]
-            robot_data["confidence"] = round(
-                random.uniform(55, 98), 1
-            ) if robot_data["fire"] else 0
 
+            robot_data["fire"] = not robot_data["fire"]
+
+            robot_data["confidence"] = (
+                round(random.uniform(55, 98), 1)
+                if robot_data["fire"]
+                else 0
+            )
+
+        # Send telemetry to connected dashboard clients.
         socketio.emit(
             "robot_update",
-            robot_data
+            robot_data.copy()
         )
 
-        # socketio.sleep() (not time.sleep()) — this yields control back
-        # to eventlet's event loop instead of blocking the whole process
-        # for a second at a time, which was freezing every request.
+        # Yield control without blocking the server.
         socketio.sleep(1)
 
 
-# NOTE: this used to sit after the "if __name__" block below, past the
-# blocking socketio.run() call — which meant it never actually ran and
-# the dashboard's live battery/temperature/etc. never updated. It also
-# used to start a plain threading.Thread, which doesn't reliably talk
-# to eventlet's event loop — emits from it silently never reached
-# connected clients. socketio.start_background_task() is the
-# Flask-SocketIO-recommended way to run this loop correctly under
-# whichever async mode (eventlet here) is active.
-socketio.start_background_task(update_robot)
+# ============================================================
+# BACKGROUND TASK STARTUP
+# ============================================================
 
+_background_task_started = False
+
+
+def start_background_tasks():
+    global _background_task_started
+
+    if not _background_task_started:
+        socketio.start_background_task(update_robot)
+        _background_task_started = True
+
+
+# Start the telemetry task.
+start_background_tasks()
+
+
+# ============================================================
+# APPLICATION ENTRY POINT
+# ============================================================
 
 if __name__ == "__main__":
-    # use_reloader=False keeps the telemetry thread from being started
-    # twice (Flask's auto-reloader re-runs this whole file in a
-    # subprocess when it's on).
+
     socketio.run(
         app,
         host="0.0.0.0",
         port=5000,
-        debug=True,
+        debug=False,
         use_reloader=False
     )
