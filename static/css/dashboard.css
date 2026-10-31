@@ -313,6 +313,15 @@
     font-size:26px;
     opacity:.5;
 }
+
+.camera-feed img{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+    border-radius:var(--radius-sm);
+}
+
 .camera-feed span{
     font-size:11.5px;
     text-transform:uppercase;

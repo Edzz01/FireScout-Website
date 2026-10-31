@@ -2,6 +2,28 @@
 
 {% block styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+<style>
+    /* Press-and-hold driving (hold-control.js) */
+    .hold-hint {
+        margin: 10px 0 0;
+        font-size: 0.8rem;
+        text-align: center;
+        color: var(--text-low);
+    }
+    .hold-status {
+        min-height: 1.3em;
+        margin: 6px 0 0;
+        font-size: 0.85rem;
+        text-align: center;
+        color: var(--text-low);
+    }
+    .hold-status[data-state="warn"] { color: #f5b942; }
+    .hold-status[data-state="error"] { color: #ff6b6b; }
+    .dpad button.is-held {
+        transform: scale(0.94);
+        filter: brightness(1.3);
+    }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -96,8 +118,9 @@
                 <div class="panel">
                     <h3><i class="fa-solid fa-video"></i> Camera Preview</h3>
                     <div class="camera-grid">
-                        <div class="camera-feed"><i class="fa-solid fa-video"></i><span>RGB Feed</span></div>
-                        <div class="camera-feed"><i class="fa-solid fa-temperature-three-quarters"></i><span>Thermal Feed</span></div>
+                        <div class="camera-feed">
+                            <img src="/camera/stream" alt="FireScout RGB Camera">
+                        </div>
                     </div>
                 </div>
                 <div class="panel">
@@ -134,12 +157,20 @@
                         Switch to Manual to enable driving controls.
                     </p>
 
-                    <div class="dpad {{ '' if robot.mode == 'MANUAL' else 'disabled' }}" id="dpad">
-                        <button data-dir="up" aria-label="Forward"><i class="fa-solid fa-chevron-up"></i></button>
-                        <button data-dir="left" aria-label="Left"><i class="fa-solid fa-chevron-left"></i></button>
-                        <button data-dir="right" aria-label="Right"><i class="fa-solid fa-chevron-right"></i></button>
-                        <button data-dir="down" aria-label="Backward"><i class="fa-solid fa-chevron-down"></i></button>
+                    <!--
+                        Press and hold a direction to drive; the robot stops when you let go.
+                        data-hold = the command sent while held (see static/js/hold-control.js)
+                        data-hold-keys = arrow keys / WASD also drive while this pad is visible and enabled
+                    -->
+                    <div class="dpad {{ '' if robot.mode == 'MANUAL' else 'disabled' }}" id="dpad" data-hold-keys>
+                        <button data-dir="up" data-hold="FORWARD" aria-label="Forward"><i class="fa-solid fa-chevron-up"></i></button>
+                        <button data-dir="left" data-hold="LEFT" aria-label="Left"><i class="fa-solid fa-chevron-left"></i></button>
+                        <button data-dir="right" data-hold="RIGHT" aria-label="Right"><i class="fa-solid fa-chevron-right"></i></button>
+                        <button data-dir="down" data-hold="BACKWARD" aria-label="Backward"><i class="fa-solid fa-chevron-down"></i></button>
                     </div>
+
+                    <p class="hold-hint">Press and hold to drive. The robot stops when you let go. Arrow keys or WASD also work; Space stops.</p>
+                    <p class="hold-status" data-hold-status aria-live="polite"></p>
 
                     <button class="stop-btn" id="stopBtn">
                         <i class="fa-solid fa-stop"></i> Emergency Stop
@@ -179,11 +210,9 @@
             <div class="camera-grid">
                 <div class="camera-box">
                     <h3><i class="fa-solid fa-video"></i> RGB Camera</h3>
-                    <div class="camera-feed"><i class="fa-solid fa-video"></i><span>Live Camera</span></div>
-                </div>
-                <div class="camera-box">
-                    <h3><i class="fa-solid fa-temperature-three-quarters"></i> Thermal Camera</h3>
-                    <div class="camera-feed"><i class="fa-solid fa-temperature-three-quarters"></i><span>Thermal Camera</span></div>
+                      <div class="camera-feed">
+                        <img src="/camera/stream" alt="FireScout RGB Camera">
+                    </div>
                 </div>
             </div>
         </div>
@@ -269,4 +298,5 @@
 {% block scripts %}
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<script src="{{ url_for('static', filename='js/hold-control.js') }}"></script>
 {% endblock %}

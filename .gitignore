@@ -1,0 +1,16 @@
+# Never upload these to GitHub
+venv/
+.venv/
+__pycache__/
+*.pyc
+database/
+instance/
+*.db
+build/
+install/
+log/
+
+# PC-only helpers (they hold your passwords/tokens)
+start_public.bat
+public_tunnel.py
+firescout_qr.png

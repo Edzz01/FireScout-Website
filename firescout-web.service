@@ -1,0 +1,47 @@
+# Runs the FireScout operator dashboard (app.py - Flask + Flask-Login +
+# Flask-SocketIO + Flask-SQLAlchemy, under eventlet) automatically on boot.
+#
+# This is intentionally a SEPARATE service from firescout.service. app.py
+# is not a ROS 2 node - it talks to web_bridge.py over plain HTTP - so it
+# doesn't need to be inside the same launch process, and keeping it
+# separate means a crash or restart on one side doesn't take down the
+# other.
+#
+# --- Before installing ---
+# Edit if your username or path differ:
+#   User=firescout
+#   /home/firescout/FireScout_ROS/FireScouts
+#
+# Make sure app.py's dependencies are installed first, or this will
+# crash-loop the same way firescout.service did before:
+#   pip3 install -r requirements.txt --break-system-packages
+# (or install flask flask-login flask-socketio python-socketio eventlet
+# flask-sqlalchemy individually if there's no requirements.txt yet)
+#
+# --- Installing ---
+#   sudo cp firescout-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable firescout-web.service
+#   sudo systemctl start firescout-web.service
+#
+# --- Checking it ---
+#   systemctl status firescout-web.service
+#   journalctl -u firescout-web.service -f
+
+[Unit]
+Description=FireScout operator dashboard (Flask + Socket.IO)
+After=network-online.target firescout.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=firescout
+WorkingDirectory=/home/firescout/FireScout_ROS/FireScouts
+ExecStart=/usr/bin/python3 /home/firescout/FireScout_ROS/FireScouts/app.py
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

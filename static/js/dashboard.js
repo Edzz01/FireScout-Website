@@ -72,7 +72,12 @@ function updateFireStatus(fire, confidence) {
 let lastFireState = null;
 
 socket.on('robot_update', (data) => {
-    if (data.battery !== undefined) setField('battery', data.battery.toFixed(1));
+    if (data.battery !== undefined) {
+        // battery is `null` (not `undefined`) until a real battery sensor
+        // exists - .toFixed() on null throws and was silently killing
+        // every field update below this one, every single time.
+        setField('battery', data.battery !== null ? data.battery.toFixed(1) : '--');
+    }
     if (data.temperature !== undefined) setField('temperature', data.temperature);
     if (data.distance !== undefined) setField('distance', data.distance);
     if (data.mode !== undefined) setField('mode', data.mode);
@@ -115,6 +120,14 @@ function sendCommand(command) {
     }).catch(() => addLog('Failed to send command — check connection', 'fa-triangle-exclamation'));
 }
 
+function sendMode(mode) {
+    fetch('/robot/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode })
+    }).catch(() => addLog('Failed to change mode — check connection', 'fa-triangle-exclamation'));
+}
+
 // ---------- Mode toggle (Auto / Manual) ----------
 
 const modeToggle = document.getElementById('modeToggle');
@@ -129,7 +142,7 @@ if (modeToggle) {
             dpad.classList.toggle('disabled', mode !== 'MANUAL');
             dpadHint.classList.toggle('hidden', mode === 'MANUAL');
             setField('mode', mode);
-            sendCommand('SET_MODE_' + mode);
+            sendMode(mode);
             addLog(`Switched to ${mode} mode`, 'fa-toggle-on');
         });
     });
