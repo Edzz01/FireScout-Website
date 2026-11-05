@@ -1,17 +1,15 @@
+
 import os
+import re
+import threading
 
 from flask import Flask, render_template
-
 from flask_login import LoginManager, current_user
-
 from flask_socketio import SocketIO
-
 from werkzeug.security import generate_password_hash
 
 from config import Config
-
 from database import db
-
 from models import User
 
 import bridge_client
@@ -25,32 +23,31 @@ from session_lock import refresh_system_lock
 app = Flask(__name__)
 app.config.from_object(Config)
 
-# Database
+# Database initialization
 db.init_app(app)
 
-# Flask-SocketIO
-# Use threading because Render's Gunicorn worker is gthread.
+
+# ============================================================
+# FLASK-SOCKETIO
+# ============================================================
+
 socketio = SocketIO(
     app,
     async_mode="threading",
-    cors_allowed_origins="*"
+    cors_allowed_origins="*",
+    logger=False,
+    engineio_logger=False
 )
 
-# Login manager
+
+# ============================================================
+# LOGIN MANAGER
+# ============================================================
+
 login_manager = LoginManager()
+
 login_manager.login_view = "auth.login"
 login_manager.init_app(app)
-
-
-# ---------------------------------------------------------
-# KEEP SINGLE-USER SESSION LOCK ALIVE
-# ---------------------------------------------------------
-
-@app.before_request
-def keep_session_lock_alive():
-
-    if current_user.is_authenticated:
-        refresh_system_lock(current_user.id)
 
 
 @login_manager.user_loader
@@ -59,6 +56,17 @@ def load_user(user_id):
         return db.session.get(User, int(user_id))
     except (TypeError, ValueError):
         return None
+
+
+# ============================================================
+# SINGLE-USER SESSION LOCK
+# ============================================================
+
+@app.before_request
+def keep_session_lock_alive():
+
+    if current_user.is_authenticated:
+        refresh_system_lock(current_user.id)
 
 
 # ============================================================
@@ -81,27 +89,31 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(dashboard_bp)
 
 
-# ---------------------------------------------------------
-# ACCOUNTS FROM THE ENVIRONMENT (for hosts that wipe files)
-# ---------------------------------------------------------
+# ============================================================
+# ACCOUNT SEEDING
+# ============================================================
 
 def seed_users():
     """
-    Create login accounts from the SEED_USERS environment variable,
-    for example:   SEED_USERS=admin:MyPassword1,guest:AnotherOne2
+    Create initial accounts from the SEED_USERS environment variable.
 
-    Free hosts such as Render erase the database file every time the
-    site restarts or wakes from sleep, which would delete every account
-    (and registration is closed on the public site). Recreating the
-    accounts at startup means you can always log in.
+    Example:
+        SEED_USERS=admin:MyPassword1,guest:AnotherPassword2
 
-    Accounts that already exist are left alone. Usernames and passwords
-    must not contain a comma, and the username must not contain a colon.
+    Existing usernames are not overwritten.
+
+    Usernames and passwords must not contain commas.
+    Usernames must not contain colons.
     """
 
     created = 0
 
-    for entry in os.environ.get("SEED_USERS", "").split(","):
+    entries = os.environ.get(
+        "SEED_USERS",
+        ""
+    ).split(",")
+
+    for entry in entries:
 
         if ":" not in entry:
             continue
@@ -114,34 +126,60 @@ def seed_users():
         if not username or not password:
             continue
 
-        if User.query.filter_by(username=username).first():
+        existing_user = User.query.filter_by(
+            username=username
+        ).first()
+
+        if existing_user:
             continue
 
-        db.session.add(
-            User(
-                username=username,
-                password=generate_password_hash(password)
-            )
+        user = User(
+            username=username,
+            password=generate_password_hash(password)
         )
 
+        db.session.add(user)
         created += 1
 
     if created:
         db.session.commit()
-        app.logger.info("Created %d account(s) from SEED_USERS", created)
+
+        app.logger.info(
+            "Created %d account(s) from SEED_USERS",
+            created
+        )
+
+
+# ============================================================
+# DATABASE INITIALIZATION
+# ============================================================
 
 with app.app_context():
-    db.create_all()
-    seed_users()
+
+    try:
+        db.create_all()
+        seed_users()
+
+        app.logger.info(
+            "Database initialization completed successfully."
+        )
+
+    except Exception:
+        db.session.rollback()
+
+        app.logger.exception(
+            "Database initialization failed."
+        )
+
+        raise
+
+    finally:
+        db.session.remove()
 
 
-# ---------------------------------------------------------
-# LAST-KNOWN-GOOD ROBOT TELEMETRY
-# ---------------------------------------------------------
-
-# Last-known-good telemetry. Kept around so a momentary web_bridge outage
-# doesn't blank the dashboard back to zeros — it just stops updating
-# (see "connected") until the bridge answers again.
+# ============================================================
+# ROBOT TELEMETRY
+# ============================================================
 
 robot_data = {
     "battery": None,
@@ -150,55 +188,103 @@ robot_data = {
     "mode": "UNKNOWN",
     "fire": False,
     "confidence": 0,
-    "connected": False,
+    "connected": False
 }
 
 
-_MAX_TOPIC_AGE = 5.0  # seconds — matches STALE_AFTER in the dashboard
+# Maximum permitted ROS topic age, in seconds.
+_MAX_TOPIC_AGE = 5.0
 
+
+# ============================================================
+# TELEMETRY HELPERS
+# ============================================================
 
 def _topic_value(topics_by_name, name):
     """
-    Latest value for a ROS topic from a /api/snapshot response, or
-    None if the topic is missing or hasn't published recently.
+    Return the latest ROS topic value.
+
+    Ignore missing or stale topics.
     """
 
-    t = topics_by_name.get(name)
+    topic = topics_by_name.get(name)
 
-    if not t or t.get("age") is None or t["age"] > _MAX_TOPIC_AGE:
+    if not topic:
         return None
 
-    return t["value"]
+    age = topic.get("age")
+
+    if age is None:
+        return None
+
+    try:
+        if float(age) > _MAX_TOPIC_AGE:
+            return None
+    except (TypeError, ValueError):
+        return None
+
+    return topic.get("value")
 
 
 def _extract_battery(status_text):
     """
-    robot_status.py publishes '/robot/status' as free text like
-    'Battery: 94.2% | Temperature: ...'. Pull the number back out of it.
+    Extract battery percentage from robot status text.
 
-    Returns None if there's nothing to parse (leaves robot_data as-is).
+    Example:
+        Battery: 94.2% | Temperature: 31.0 C
+
+    Returns None if no battery value is available.
     """
-
-    import re
 
     if not isinstance(status_text, str):
         return None
 
-    match = re.search(r"Battery:\s*([\d.]+)", status_text)
+    match = re.search(
+        r"Battery:\s*([\d.]+)",
+        status_text
+    )
 
-    return float(match.group(1)) if match else None
+    if not match:
+        return None
 
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
+def _valid_number(value):
+    """
+    Check whether a value is a valid numeric reading.
+    """
+
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    )
+
+
+# ============================================================
+# ROBOT TELEMETRY BACKGROUND TASK
+# ============================================================
 
 def update_robot():
     """
-    Background loop that pulls live telemetry from the FireScout ROS web
-    bridge (web_bridge.py, run separately via `ros2 run firescout_robot
-    web_bridge`) and pushes it to connected dashboards over Socket.IO.
+    Poll the Raspberry Pi ROS web bridge.
 
-    This process never imports rclpy or talks to ROS directly — the
-    bridge is the only thing that does. This loop polls the bridge's
-    plain HTTP API from a background task.
+    The Flask application does not directly import rclpy.
+    ROS communication is handled by the separate web bridge.
+
+    Expected bridge:
+        http://RASPBERRY_PI_ADDRESS:5001
+
+    The bridge URL is configured in bridge_client.py or through
+    the WEB_BRIDGE_URL environment variable.
     """
+
+    app.logger.info(
+        "FireScout telemetry background task started."
+    )
 
     while True:
 
@@ -206,15 +292,43 @@ def update_robot():
 
             snapshot = bridge_client.get_snapshot()
 
+            if not isinstance(snapshot, dict):
+                raise ValueError(
+                    "Invalid snapshot returned by ROS web bridge."
+                )
+
+            topic_list = snapshot.get("topics", [])
+
+            if not isinstance(topic_list, list):
+                raise ValueError(
+                    "Invalid topics list returned by ROS web bridge."
+                )
+
             topics = {
-                t["name"]: t
-                for t in snapshot["topics"]
+                topic["name"]: topic
+                for topic in topic_list
+                if isinstance(topic, dict)
+                and topic.get("name")
             }
+
+            # ------------------------------------------------
+            # TEMPERATURE
+            # ------------------------------------------------
 
             temperature = _topic_value(
                 topics,
                 "/sensor/temperature"
             )
+
+            if _valid_number(temperature):
+                robot_data["temperature"] = round(
+                    float(temperature),
+                    1
+                )
+
+            # ------------------------------------------------
+            # ULTRASONIC SENSORS
+            # ------------------------------------------------
 
             u1 = _topic_value(
                 topics,
@@ -227,40 +341,11 @@ def update_robot():
             )
 
             readings = [
-                d
-                for d in (u1, u2)
-                if isinstance(d, (int, float)) and d < 999
+                float(distance)
+                for distance in (u1, u2)
+                if _valid_number(distance)
+                and 0 <= float(distance) < 999
             ]
-
-            battery = _extract_battery(
-                _topic_value(
-                    topics,
-                    "/robot/status"
-                )
-            )
-
-            fire = _topic_value(
-                topics,
-                "/fire/detected"
-            )
-
-            confidence = _topic_value(
-                topics,
-                "/fire/confidence"
-            )
-
-            mode = _topic_value(
-                topics,
-                "/robot/action"
-            )
-
-
-            if temperature is not None:
-                robot_data["temperature"] = round(
-                    temperature,
-                    1
-                )
-
 
             if readings:
                 robot_data["distance"] = round(
@@ -268,6 +353,16 @@ def update_robot():
                     1
                 )
 
+            # ------------------------------------------------
+            # BATTERY
+            # ------------------------------------------------
+
+            status_text = _topic_value(
+                topics,
+                "/robot/status"
+            )
+
+            battery = _extract_battery(status_text)
 
             if battery is not None:
                 robot_data["battery"] = round(
@@ -275,78 +370,138 @@ def update_robot():
                     1
                 )
 
+            # ------------------------------------------------
+            # FIRE DETECTION
+            # ------------------------------------------------
+
+            fire = _topic_value(
+                topics,
+                "/fire/detected"
+            )
 
             if fire is not None:
                 robot_data["fire"] = bool(fire)
 
+            # ------------------------------------------------
+            # FIRE CONFIDENCE
+            # ------------------------------------------------
 
-            if confidence is not None:
+            confidence = _topic_value(
+                topics,
+                "/fire/confidence"
+            )
 
-                # web_bridge reports confidence as 0.0-1.0;
-                # the old simulated value was a 0-100 percentage,
-                # so scale it the same way for anything the template
-                # already expects.
+            if _valid_number(confidence):
 
+                # Convert 0.0-1.0 to percentage.
                 robot_data["confidence"] = round(
-                    confidence * 100,
+                    float(confidence) * 100,
                     1
                 )
 
+            # ------------------------------------------------
+            # ROBOT MODE
+            # ------------------------------------------------
+
+            mode = _topic_value(
+                topics,
+                "/robot/action"
+            )
 
             if mode is not None:
                 robot_data["mode"] = mode
 
+            # ------------------------------------------------
+            # CONNECTION STATUS
+            # ------------------------------------------------
 
             robot_data["connected"] = True
 
+            # ------------------------------------------------
+            # SEND TELEMETRY TO DASHBOARD
+            # ------------------------------------------------
 
             socketio.emit(
                 "robot_update",
-                robot_data
+                robot_data.copy()
             )
 
-
-            # Full graph (every node + every topic), additive and separate
-            # from robot_update so the existing dashboard keeps working
-            # untouched even if nothing listens for this yet.
-
+            # Send the complete ROS snapshot separately.
             socketio.emit(
                 "robot_snapshot",
                 snapshot
             )
 
-
-        except bridge_client.BridgeUnavailable as e:
+        except bridge_client.BridgeUnavailable as error:
 
             if robot_data["connected"]:
 
                 app.logger.warning(
-                    "Lost connection to web bridge: %s",
-                    e
+                    "Lost connection to ROS web bridge: %s",
+                    error
                 )
 
             robot_data["connected"] = False
 
             socketio.emit(
                 "robot_update",
-                robot_data
+                robot_data.copy()
             )
 
+        except Exception:
+
+            robot_data["connected"] = False
+
+            app.logger.exception(
+                "Unexpected error while updating robot telemetry."
+            )
+
+            socketio.emit(
+                "robot_update",
+                robot_data.copy()
+            )
+
+        finally:
+            # Avoid unnecessary database session retention if
+            # another function in the task uses Flask-SQLAlchemy.
+            with app.app_context():
+                db.session.remove()
 
         socketio.sleep(1)
 
+
+# ============================================================
+# BACKGROUND TASK STARTUP
+# ============================================================
+
 _background_task_started = False
+_background_task_lock = threading.Lock()
 
 
 def start_background_tasks():
+    """
+    Start the telemetry loop once per application process.
+    """
+
     global _background_task_started
 
-    if not _background_task_started:
-        socketio.start_background_task(update_robot)
+    with _background_task_lock:
+
+        if _background_task_started:
+            return
+
+        socketio.start_background_task(
+            update_robot
+        )
+
         _background_task_started = True
 
+        app.logger.info(
+            "FireScout background tasks initialized."
+        )
 
-# Start the telemetry task.
+
+# Start telemetry polling.
 start_background_tasks()
 
 
@@ -354,22 +509,7 @@ start_background_tasks()
 # APPLICATION ENTRY POINT
 # ============================================================
 
-# ---------------------------------------------------------
-# START FLASK / SOCKET.IO SERVER
-# ---------------------------------------------------------
-# On Render this block is not used: gunicorn imports `app` directly
-# (see the start command in the instructions). It only runs when you
-# start the site on your own PC with `python app.py`.
-
 if __name__ == "__main__":
-
-    # use_reloader=False keeps the telemetry loop from being started
-    # twice (Flask's auto-reloader re-runs this whole file in a
-    # subprocess when it's on).
-    #
-    # debug is OFF unless you set FLASK_DEBUG=1. With debug on, Flask
-    # serves Werkzeug's interactive debugger, which must never be
-    # reachable from the internet.
 
     socketio.run(
         app,
