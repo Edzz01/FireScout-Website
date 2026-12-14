@@ -4,7 +4,6 @@
 {% block styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
 <style>
-    /* Press-and-hold driving (hold-control.js) */
     .hold-hint {
         margin: 10px 0 0;
         font-size: 0.8rem;
@@ -33,7 +32,6 @@
         filter: brightness(1.3);
     }
 
-    /* Arduino sensor connection */
     .sensor-connection {
         margin-top: 20px;
     }
@@ -125,9 +123,7 @@
 
     <main class="content">
 
-        <!-- ================================================== -->
         <!-- DASHBOARD OVERVIEW -->
-        <!-- ================================================== -->
 
         <div class="tab-panel active" data-panel="overview">
 
@@ -150,63 +146,10 @@
 
             </div>
 
-            <!-- EXISTING ROS DATA + NEW ARDUINO DATA -->
+            <!-- ARDUINO SENSOR DATA ONLY -->
 
             <div class="stat-grid">
 
-                <!-- EXISTING BATTERY -->
-                <div class="stat-card hud-frame">
-                    <div class="stat-icon">
-                        <i class="fa-solid fa-battery-three-quarters"></i>
-                    </div>
-
-                    <h4>Battery</h4>
-
-                    <p class="stat-value">
-                        <span data-field="battery">{{ robot.battery }}</span>%
-                    </p>
-                </div>
-
-                <!-- EXISTING ROS TEMPERATURE -->
-                <div class="stat-card hud-frame">
-                    <div class="stat-icon">
-                        <i class="fa-solid fa-temperature-half"></i>
-                    </div>
-
-                    <h4>Temperature</h4>
-
-                    <p class="stat-value">
-                        <span data-field="temperature">{{ robot.temperature }}</span>°C
-                    </p>
-                </div>
-
-                <!-- EXISTING ROS DISTANCE -->
-                <div class="stat-card hud-frame">
-                    <div class="stat-icon">
-                        <i class="fa-solid fa-ruler"></i>
-                    </div>
-
-                    <h4>Distance</h4>
-
-                    <p class="stat-value">
-                        <span data-field="distance">{{ robot.distance }}</span> cm
-                    </p>
-                </div>
-
-                <!-- EXISTING ROBOT MODE -->
-                <div class="stat-card hud-frame">
-                    <div class="stat-icon">
-                        <i class="fa-solid fa-microchip"></i>
-                    </div>
-
-                    <h4>Mode</h4>
-
-                    <p class="stat-value" data-field="mode">
-                        {{ robot.mode }}
-                    </p>
-                </div>
-
-                <!-- NEW ARDUINO OBJECT TEMPERATURE -->
                 <div class="stat-card hud-frame">
                     <div class="stat-icon">
                         <i class="fa-solid fa-temperature-half"></i>
@@ -219,7 +162,6 @@
                     </p>
                 </div>
 
-                <!-- NEW ARDUINO MQ-2 GAS -->
                 <div class="stat-card hud-frame">
                     <div class="stat-icon">
                         <i class="fa-solid fa-smog"></i>
@@ -232,7 +174,6 @@
                     </p>
                 </div>
 
-                <!-- NEW ARDUINO ULTRASONIC 1 -->
                 <div class="stat-card hud-frame">
                     <div class="stat-icon">
                         <i class="fa-solid fa-ruler-horizontal"></i>
@@ -245,7 +186,6 @@
                     </p>
                 </div>
 
-                <!-- NEW ARDUINO ULTRASONIC 2 -->
                 <div class="stat-card hud-frame">
                     <div class="stat-icon">
                         <i class="fa-solid fa-ruler-horizontal"></i>
@@ -260,7 +200,7 @@
 
             </div>
 
-            <!-- NEW ARDUINO CONNECTION STATUS -->
+            <!-- ARDUINO CONNECTION STATUS -->
 
             <div class="panel sensor-connection">
 
@@ -294,7 +234,7 @@
 
             </div>
 
-            <!-- EXISTING CAMERA AND ACTIVITY -->
+            <!-- CAMERA AND ACTIVITY -->
 
             <div class="dash-grid">
 
@@ -342,9 +282,7 @@
         </div>
 
 
-        <!-- ================================================== -->
         <!-- ROBOT CONTROL -->
-        <!-- ================================================== -->
 
         <div class="tab-panel" data-panel="robot">
 
@@ -474,9 +412,7 @@
         </div>
 
 
-        <!-- ================================================== -->
         <!-- CAMERAS -->
-        <!-- ================================================== -->
 
         <div class="tab-panel" data-panel="cameras">
 
@@ -508,9 +444,7 @@
         </div>
 
 
-        <!-- ================================================== -->
         <!-- AI DETECTION -->
-        <!-- ================================================== -->
 
         <div class="tab-panel" data-panel="detection">
 
@@ -576,9 +510,7 @@
         </div>
 
 
-        <!-- ================================================== -->
         <!-- HISTORY -->
-        <!-- ================================================== -->
 
         <div class="tab-panel" data-panel="history">
 
@@ -612,9 +544,7 @@
         </div>
 
 
-        <!-- ================================================== -->
         <!-- SETTINGS -->
-        <!-- ================================================== -->
 
         <div class="tab-panel" data-panel="settings">
 
