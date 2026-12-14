@@ -2,9 +2,12 @@
 import os
 import re
 import threading
+import time
+import hmac
+import math
 
-from flask import Flask, render_template
-from flask_login import LoginManager, current_user
+from flask import Flask, render_template, request, jsonify
+from flask_login import LoginManager, current_user, login_required
 from flask_socketio import SocketIO
 from werkzeug.security import generate_password_hash
 
@@ -23,7 +26,6 @@ from session_lock import refresh_system_lock
 app = Flask(__name__)
 app.config.from_object(Config)
 
-# Database initialization
 db.init_app(app)
 
 
@@ -45,7 +47,6 @@ socketio = SocketIO(
 # ============================================================
 
 login_manager = LoginManager()
-
 login_manager.login_view = "auth.login"
 login_manager.init_app(app)
 
@@ -64,7 +65,6 @@ def load_user(user_id):
 
 @app.before_request
 def keep_session_lock_alive():
-
     if current_user.is_authenticated:
         refresh_system_lock(current_user.id)
 
@@ -96,25 +96,14 @@ app.register_blueprint(dashboard_bp)
 def seed_users():
     """
     Create initial accounts from the SEED_USERS environment variable.
-
-    Example:
-        SEED_USERS=admin:MyPassword1,guest:AnotherPassword2
-
     Existing usernames are not overwritten.
-
-    Usernames and passwords must not contain commas.
-    Usernames must not contain colons.
     """
 
     created = 0
 
-    entries = os.environ.get(
-        "SEED_USERS",
-        ""
-    ).split(",")
+    entries = os.environ.get("SEED_USERS", "").split(",")
 
     for entry in entries:
-
         if ":" not in entry:
             continue
 
@@ -143,7 +132,6 @@ def seed_users():
 
     if created:
         db.session.commit()
-
         app.logger.info(
             "Created %d account(s) from SEED_USERS",
             created
@@ -155,7 +143,6 @@ def seed_users():
 # ============================================================
 
 with app.app_context():
-
     try:
         db.create_all()
         seed_users()
@@ -166,11 +153,9 @@ with app.app_context():
 
     except Exception:
         db.session.rollback()
-
         app.logger.exception(
             "Database initialization failed."
         )
-
         raise
 
     finally:
@@ -178,7 +163,7 @@ with app.app_context():
 
 
 # ============================================================
-# ROBOT TELEMETRY
+# EXISTING ROS ROBOT TELEMETRY
 # ============================================================
 
 robot_data = {
@@ -191,22 +176,247 @@ robot_data = {
     "connected": False
 }
 
-
-# Maximum permitted ROS topic age, in seconds.
 _MAX_TOPIC_AGE = 5.0
 
 
 # ============================================================
-# TELEMETRY HELPERS
+# NEW INDEPENDENT ARDUINO SENSOR TELEMETRY
+# ============================================================
+
+sensor_data = {
+    "device_id": "FIRESCOUT-01",
+    "temperature": None,
+    "gas": None,
+    "ultrasonic_1": None,
+    "ultrasonic_2": None,
+    "connected": False,
+    "last_update": None
+}
+
+sensor_data_lock = threading.Lock()
+
+SENSOR_MAX_AGE = 5.0
+
+
+def valid_sensor_number(value):
+    """
+    Accept finite JSON numbers, but reject booleans,
+    strings, NaN, and infinity.
+    """
+
+    if isinstance(value, bool):
+        return False
+
+    if not isinstance(value, (int, float)):
+        return False
+
+    return math.isfinite(float(value))
+
+
+def get_sensor_snapshot():
+    """
+    Return a safe copy of the latest sensor data.
+
+    The sensor is considered connected if the Pi has
+    submitted telemetry within the last five seconds.
+    """
+
+    with sensor_data_lock:
+        result = sensor_data.copy()
+
+    last_update = result["last_update"]
+
+    if last_update is not None:
+        result["connected"] = (
+            time.time() - last_update <= SENSOR_MAX_AGE
+        )
+    else:
+        result["connected"] = False
+
+    return result
+
+
+# ============================================================
+# SENSOR INGEST API
+# ============================================================
+
+@app.route("/api/telemetry", methods=["POST"])
+def receive_sensor_telemetry():
+    """
+    Receive sensor readings from the standalone
+    Raspberry Pi Arduino bridge.
+
+    Authentication:
+        X-Sensor-Token: SENSOR_INGEST_TOKEN
+
+    Expected JSON:
+        {
+            "device_id": "FIRESCOUT-01",
+            "temperature": 32.5,
+            "gas": 420,
+            "ultrasonic_1": 45.2,
+            "ultrasonic_2": 68.4
+        }
+    """
+
+    configured_token = os.environ.get(
+        "SENSOR_INGEST_TOKEN",
+        ""
+    )
+
+    # Fail closed if Render has no token configured.
+    if not configured_token:
+        app.logger.error(
+            "SENSOR_INGEST_TOKEN is not configured."
+        )
+        return jsonify({
+            "success": False,
+            "error": "Sensor ingestion is not configured."
+        }), 503
+
+    supplied_token = request.headers.get(
+        "X-Sensor-Token",
+        ""
+    )
+
+    if not hmac.compare_digest(
+        supplied_token,
+        configured_token
+    ):
+        return jsonify({
+            "success": False,
+            "error": "Unauthorized."
+        }), 401
+
+    payload = request.get_json(silent=True)
+
+    if not isinstance(payload, dict):
+        return jsonify({
+            "success": False,
+            "error": "A valid JSON object is required."
+        }), 400
+
+    required_fields = [
+        "temperature",
+        "gas",
+        "ultrasonic_1",
+        "ultrasonic_2"
+    ]
+
+    for field in required_fields:
+        if field not in payload:
+            return jsonify({
+                "success": False,
+                "error": "Missing field: " + field
+            }), 400
+
+        if not valid_sensor_number(payload[field]):
+            return jsonify({
+                "success": False,
+                "error": "Invalid numeric field: " + field
+            }), 400
+
+    temperature = float(payload["temperature"])
+    gas = float(payload["gas"])
+    ultrasonic_1 = float(payload["ultrasonic_1"])
+    ultrasonic_2 = float(payload["ultrasonic_2"])
+
+    # --------------------------------------------------------
+    # SENSOR RANGE VALIDATION
+    # --------------------------------------------------------
+
+    if not -100 <= temperature <= 500:
+        return jsonify({
+            "success": False,
+            "error": "Temperature is outside the accepted range."
+        }), 400
+
+    if not 0 <= gas <= 1023:
+        return jsonify({
+            "success": False,
+            "error": "Gas reading must be between 0 and 1023."
+        }), 400
+
+    if not 0 <= ultrasonic_1 <= 999:
+        return jsonify({
+            "success": False,
+            "error": "Ultrasonic 1 reading is invalid."
+        }), 400
+
+    if not 0 <= ultrasonic_2 <= 999:
+        return jsonify({
+            "success": False,
+            "error": "Ultrasonic 2 reading is invalid."
+        }), 400
+
+    device_id = payload.get(
+        "device_id",
+        "FIRESCOUT-01"
+    )
+
+    if not isinstance(device_id, str) or not device_id.strip():
+        return jsonify({
+            "success": False,
+            "error": "Invalid device_id."
+        }), 400
+
+    now = time.time()
+
+    # --------------------------------------------------------
+    # UPDATE LATEST SENSOR VALUES
+    # --------------------------------------------------------
+
+    with sensor_data_lock:
+        sensor_data.update({
+            "device_id": device_id.strip(),
+            "temperature": round(temperature, 2),
+            "gas": int(round(gas)),
+            "ultrasonic_1": round(ultrasonic_1, 2),
+            "ultrasonic_2": round(ultrasonic_2, 2),
+            "connected": True,
+            "last_update": now
+        })
+
+        outgoing_data = sensor_data.copy()
+
+    # --------------------------------------------------------
+    # BROADCAST TO DASHBOARD
+    # --------------------------------------------------------
+
+    outgoing_data["connected"] = True
+
+    socketio.emit(
+        "sensor_update",
+        outgoing_data
+    )
+
+    return jsonify({
+        "success": True,
+        "message": "Sensor telemetry received.",
+        "device_id": device_id.strip()
+    }), 200
+
+
+# ============================================================
+# SENSOR DATA API FOR DASHBOARD INITIAL LOAD
+# ============================================================
+
+@app.route("/api/sensor-telemetry", methods=["GET"])
+@login_required
+def get_sensor_telemetry():
+    """
+    Return the latest sensor readings to authenticated
+    dashboard users.
+    """
+
+    return jsonify(get_sensor_snapshot()), 200
+
+
+# ============================================================
+# EXISTING ROS TELEMETRY HELPERS
 # ============================================================
 
 def _topic_value(topics_by_name, name):
-    """
-    Return the latest ROS topic value.
-
-    Ignore missing or stale topics.
-    """
-
     topic = topics_by_name.get(name)
 
     if not topic:
@@ -227,15 +437,6 @@ def _topic_value(topics_by_name, name):
 
 
 def _extract_battery(status_text):
-    """
-    Extract battery percentage from robot status text.
-
-    Example:
-        Battery: 94.2% | Temperature: 31.0 C
-
-    Returns None if no battery value is available.
-    """
-
     if not isinstance(status_text, str):
         return None
 
@@ -254,10 +455,6 @@ def _extract_battery(status_text):
 
 
 def _valid_number(value):
-    """
-    Check whether a value is a valid numeric reading.
-    """
-
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
@@ -265,21 +462,13 @@ def _valid_number(value):
 
 
 # ============================================================
-# ROBOT TELEMETRY BACKGROUND TASK
+# EXISTING ROS ROBOT TELEMETRY BACKGROUND TASK
 # ============================================================
 
 def update_robot():
     """
-    Poll the Raspberry Pi ROS web bridge.
-
-    The Flask application does not directly import rclpy.
-    ROS communication is handled by the separate web bridge.
-
-    Expected bridge:
-        http://RASPBERRY_PI_ADDRESS:5001
-
-    The bridge URL is configured in bridge_client.py or through
-    the WEB_BRIDGE_URL environment variable.
+    Existing ROS telemetry polling.
+    This remains independent of the new Arduino sensor API.
     """
 
     app.logger.info(
@@ -287,9 +476,7 @@ def update_robot():
     )
 
     while True:
-
         try:
-
             snapshot = bridge_client.get_snapshot()
 
             if not isinstance(snapshot, dict):
@@ -311,10 +498,7 @@ def update_robot():
                 and topic.get("name")
             }
 
-            # ------------------------------------------------
             # TEMPERATURE
-            # ------------------------------------------------
-
             temperature = _topic_value(
                 topics,
                 "/sensor/temperature"
@@ -326,10 +510,7 @@ def update_robot():
                     1
                 )
 
-            # ------------------------------------------------
             # ULTRASONIC SENSORS
-            # ------------------------------------------------
-
             u1 = _topic_value(
                 topics,
                 "/sensor/ultrasonic_1"
@@ -353,10 +534,7 @@ def update_robot():
                     1
                 )
 
-            # ------------------------------------------------
             # BATTERY
-            # ------------------------------------------------
-
             status_text = _topic_value(
                 topics,
                 "/robot/status"
@@ -370,10 +548,7 @@ def update_robot():
                     1
                 )
 
-            # ------------------------------------------------
             # FIRE DETECTION
-            # ------------------------------------------------
-
             fire = _topic_value(
                 topics,
                 "/fire/detected"
@@ -382,27 +557,19 @@ def update_robot():
             if fire is not None:
                 robot_data["fire"] = bool(fire)
 
-            # ------------------------------------------------
             # FIRE CONFIDENCE
-            # ------------------------------------------------
-
             confidence = _topic_value(
                 topics,
                 "/fire/confidence"
             )
 
             if _valid_number(confidence):
-
-                # Convert 0.0-1.0 to percentage.
                 robot_data["confidence"] = round(
                     float(confidence) * 100,
                     1
                 )
 
-            # ------------------------------------------------
             # ROBOT MODE
-            # ------------------------------------------------
-
             mode = _topic_value(
                 topics,
                 "/robot/action"
@@ -411,22 +578,14 @@ def update_robot():
             if mode is not None:
                 robot_data["mode"] = mode
 
-            # ------------------------------------------------
-            # CONNECTION STATUS
-            # ------------------------------------------------
-
+            # ROS CONNECTION
             robot_data["connected"] = True
-
-            # ------------------------------------------------
-            # SEND TELEMETRY TO DASHBOARD
-            # ------------------------------------------------
 
             socketio.emit(
                 "robot_update",
                 robot_data.copy()
             )
 
-            # Send the complete ROS snapshot separately.
             socketio.emit(
                 "robot_snapshot",
                 snapshot
@@ -435,7 +594,6 @@ def update_robot():
         except bridge_client.BridgeUnavailable as error:
 
             if robot_data["connected"]:
-
                 app.logger.warning(
                     "Lost connection to ROS web bridge: %s",
                     error
@@ -449,7 +607,6 @@ def update_robot():
             )
 
         except Exception:
-
             robot_data["connected"] = False
 
             app.logger.exception(
@@ -462,8 +619,6 @@ def update_robot():
             )
 
         finally:
-            # Avoid unnecessary database session retention if
-            # another function in the task uses Flask-SQLAlchemy.
             with app.app_context():
                 db.session.remove()
 
@@ -479,20 +634,13 @@ _background_task_lock = threading.Lock()
 
 
 def start_background_tasks():
-    """
-    Start the telemetry loop once per application process.
-    """
-
     global _background_task_started
 
     with _background_task_lock:
-
         if _background_task_started:
             return
 
-        socketio.start_background_task(
-            update_robot
-        )
+        socketio.start_background_task(update_robot)
 
         _background_task_started = True
 
@@ -501,7 +649,6 @@ def start_background_tasks():
         )
 
 
-# Start telemetry polling.
 start_background_tasks()
 
 
@@ -510,7 +657,6 @@ start_background_tasks()
 # ============================================================
 
 if __name__ == "__main__":
-
     socketio.run(
         app,
         host="0.0.0.0",
