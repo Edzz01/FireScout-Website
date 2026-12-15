@@ -1,4 +1,3 @@
-
 {% extends "layout.html" %}
 
 {% block styles %}
@@ -507,6 +506,51 @@
 
             </div>
 
+
+            <!-- CNN (YOLO) DETECTION - separate from ROS telemetry -->
+
+            <div class="panel" id="cnnPanel">
+
+                <h3>
+                    <i class="fa-solid fa-brain"></i>
+                    CNN Fire &amp; Smoke Detection
+                    <span id="cnnOnline">Connecting...</span>
+                </h3>
+
+                <div class="camera-feed">
+                    <img src="/cnn/stream"
+                         alt="FireScout CNN annotated feed">
+                </div>
+
+                <div class="gauge-row">
+
+                    <div class="gauge-card">
+                        <h4>CNN Fire</h4>
+                        <p class="gauge-value">
+                            <span id="cnnFireState">--</span>
+                            (<span id="cnnFireConf">0</span>%)
+                        </p>
+                    </div>
+
+                    <div class="gauge-card">
+                        <h4>CNN Smoke</h4>
+                        <p class="gauge-value">
+                            <span id="cnnSmokeState">--</span>
+                            (<span id="cnnSmokeConf">0</span>%)
+                        </p>
+                    </div>
+
+                    <div class="gauge-card">
+                        <h4>Inference</h4>
+                        <p class="gauge-value">
+                            <span id="cnnInference">--</span> ms
+                        </p>
+                    </div>
+
+                </div>
+
+            </div>
+
         </div>
 
 
@@ -609,5 +653,6 @@
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 
 <script src="{{ url_for('static', filename='js/hold-control.js') }}"></script>
+<script src="{{ url_for('static', filename='js/cnn-detection.js') }}"></script>
 
 {% endblock %}
