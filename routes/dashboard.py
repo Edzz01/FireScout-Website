@@ -1,4 +1,3 @@
-
 import os
 
 import requests
@@ -156,6 +155,144 @@ def camera_stream():
             "X-Accel-Buffering": "no"
         }
     )
+
+
+# ============================================================
+# CNN (YOLO) SERVICE - SEPARATE FROM THE CAMERA SERVER
+# ============================================================
+# Uses its own env vars so the existing CAMERA_STREAM_* values
+# for the Raspberry Pi camera server are never touched:
+#
+#   CNN_STREAM_URL    https://<tailscale-host>/cnn/stream
+#   CNN_STATUS_URL    https://<tailscale-host>/cnn/status
+#   CNN_STREAM_TOKEN  must match CNN_STREAM_TOKEN on the Pi
+#
+# The token is sent in X-Camera-Token (same as the camera proxy)
+# and also as Authorization: Bearer, so it works with either
+# header style in cnn_server.py.
+
+
+def _cnn_config():
+
+    return (
+        os.environ.get("CNN_STREAM_URL", "").strip(),
+        os.environ.get("CNN_STATUS_URL", "").strip(),
+        os.environ.get("CNN_STREAM_TOKEN", "").strip()
+    )
+
+
+def _cnn_headers(token):
+
+    return {
+        "X-Camera-Token": token,
+        "Authorization": f"Bearer {token}"
+    }
+
+
+@dashboard_bp.route("/cnn/stream")
+@login_required
+def cnn_stream():
+
+    """Proxy the annotated YOLO MJPEG stream from the Pi."""
+
+    stream_url, _, token = _cnn_config()
+
+    if not stream_url or not token:
+
+        return jsonify({
+            "error": "CNN streaming is not configured."
+        }), 503
+
+    try:
+
+        upstream = requests.get(
+            stream_url,
+            headers=_cnn_headers(token),
+            stream=True,
+            timeout=(5, None)
+        )
+
+    except requests.RequestException:
+
+        return jsonify({
+            "error": "Unable to connect to the CNN service."
+        }), 502
+
+    if upstream.status_code != 200:
+
+        upstream.close()
+
+        return jsonify({
+            "error": "The CNN service rejected the stream request."
+        }), 502
+
+    content_type = upstream.headers.get(
+        "Content-Type",
+        "multipart/x-mixed-replace; boundary=frame"
+    )
+
+    @stream_with_context
+    def generate():
+
+        try:
+
+            for chunk in upstream.iter_content(chunk_size=8192):
+
+                if chunk:
+                    yield chunk
+
+        finally:
+
+            upstream.close()
+
+    return Response(
+        generate(),
+        content_type=content_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
+@dashboard_bp.route("/cnn/status")
+@login_required
+def cnn_status():
+
+    """Proxy the CNN detection status (fire / smoke / confidence)."""
+
+    _, status_url, token = _cnn_config()
+
+    if not status_url or not token:
+
+        return jsonify({
+            "connected": False,
+            "error": "CNN status is not configured."
+        }), 503
+
+    try:
+
+        r = requests.get(
+            status_url,
+            headers=_cnn_headers(token),
+            timeout=3
+        )
+
+        if r.status_code != 200:
+
+            return jsonify({
+                "connected": False,
+                "error": f"CNN service returned {r.status_code}."
+            }), 502
+
+        return jsonify(r.json())
+
+    except (requests.RequestException, ValueError):
+
+        return jsonify({
+            "connected": False,
+            "error": "Unable to reach the CNN service."
+        }), 502
 
 
 # ============================================================
